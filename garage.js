@@ -579,10 +579,30 @@
     [/\bcoolant|\bantifreeze|\bflush/, "coolant-check"], [/\bvalve cover/, "valve-cover-pcv"], [/\bair pump|\bsecondary air/, "air-pump"],
   ];
   const NOT_COVERED = /\b(head gasket|transmission|trans\b|cv (axle|joint)|axle|strut|shock|control arm|ball joint|tie rod|wheel bearing|ac\b|a\/c|compressor|water pump|radiator|rack|steering|alignment|tires?)\b/;
+  // near-misses ("alternative" -> alternator, "catalitic", "sparkplug"): typos and voice slips at the counter
+  const TERMS = { alternator: "alternator", catalytic: "catalytic-converter", converter: "catalytic-converter", thermostat: "thermostat",
+    injector: "injector", injectors: "injector", sparkplug: "spark-plugs", sparkplugs: "spark-plugs", battery: "battery", throttle: "throttle-clean",
+    oxygen: "o2-upstream", ignition: "ignition-coil", coilpack: "ignition-coil", camshaft: "cam-crank-sensor", crankshaft: "cam-crank-sensor",
+    vacuum: "vacuum-leak", exhaust: "exhaust-leak", purge: "evap-purge-valve", brakes: "brake-check", lifters: "lifter-check", coolant: "coolant-check" };
+  function lev(a, b) { const d = Array.from({ length: a.length + 1 }, (_, i) => [i]); for (let j = 1; j <= b.length; j++) d[0][j] = j;
+    for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    return d[a.length][b.length]; }
+  function fuzzyJob(q) {
+    const words = q.replace(/[^a-z ]/g, " ").split(/\s+/).filter((w) => w.length >= 5);
+    const joined = q.replace(/[^a-z]/g, "");
+    for (const k of ["sparkplug", "coilpack"]) if (joined.includes(k)) return { jid: TERMS[k], heard: k };
+    let best = null;
+    for (const w of words) for (const [term, jid] of Object.entries(TERMS)) {
+      let pre = 0; while (pre < w.length && pre < term.length && w[pre] === term[pre]) pre++;
+      const d = lev(w, term);
+      if ((pre >= 6 || d <= Math.max(1, Math.floor(term.length / 4))) && (!best || d < best.d)) best = { jid, heard: w, term, d };
+    }
+    return best && G.jobs[best.jid] ? best : null;
+  }
   function askJob(q) {
     for (const [rx, jid] of ALIASES) if (rx.test(q) && G.jobs[jid]) return jid;
     if (NOT_COVERED.test(q)) return null;                      // "transmission", "struts"…: not something the engine computer reports
-    return jobFromText(q);
+    return jobFromText(q) || (fuzzyJob(q) || {}).jid || null;
   }
   function lastScan() {
     const real = store.get("scan", null), demo = store.get("demoscan", null);
@@ -608,7 +628,8 @@
       out.push(`<p>${worst === "stop" ? "🛑 Your scan has a <b>stop-driving</b> code, so yes, deal with it now." : worst === "soon" ? "⚠️ Nothing on your scan says <b>today</b>, but don't let it sit for weeks." : "✅ Nothing on your scan is urgent. You have time to get a second opinion."}</p>`);
     if (jid && jid !== "shop-only") {
       const j = G.jobs[jid], k = costs(jid), hits = info.map((x) => ({ ...x, i: x.e.causes.findIndex((cz) => cz.job === jid) })).filter((x) => x.i >= 0);
-      out.push(`<h2>"${esc(j.title)}"</h2>`);
+      const fz = !ALIASES.some(([rx]) => rx.test(q)) && !jobFromText(q) && fuzzyJob(q);
+      out.push(`<h2>"${esc(j.title)}"</h2>` + (fz ? `<p class="muted">I read "${esc(fz.heard)}" as ${esc(j.title.toLowerCase())}. If that's not it, type the part again.</p>` : ""));
       if (hits.length) {
         const h0 = hits.sort((a, b) => a.i - b.i)[0];
         out.push(`<p>✅ That <b>is</b> a real possibility for <b>${esc(h0.c)}</b> (${esc(h0.e.title)}). It's cause <b>#${h0.i + 1}</b> on the cheapest-first list.</p>`);
@@ -646,6 +667,10 @@
     for (const c of named.filter((c) => !codes.includes(c))) {
       const e = lookup(c);
       out.push(`<div class="card"><b>${esc(c)}</b>: ${esc(e.title)}${driveLine(e)}Most likely first: ${esc(G.jobs[e.causes[0].job].title)}. <a href="#c/${c}">All causes</a><br><span class="muted">This code isn't on your scan.</span></div>`);
+    }
+    if (!out.length && price) {
+      out.push(`<p>💵 I see a price (${money(price)}) but not which part it's for, so I can't judge it yet. Type the part name, like "${money(price)} for a new alternator".</p>`);
+      asks.push(`"Can you write down the part name and the labor hours for that ${money(price)}?"`);
     }
     if (!out.length) {
       out.push(`<p>I couldn't match that to a specific part. Here's what your scan says:</p>` + (info.length ? info.map((x) => `<div class="card"><b>${esc(x.c)}</b>: ${esc(x.e.title)}${driveLine(x.e)}Start with: ${esc(G.jobs[x.e.causes[0].job].title)} · <a href="#c/${x.c}">all causes</a></div>`).join("") : `<p class="ok">✅ No trouble codes.</p>`)
