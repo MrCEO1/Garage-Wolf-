@@ -534,12 +534,14 @@
     } catch (err) { page("Couldn't connect", `<div class="banner">${esc(err.message)}</div>` + readerHelp()); }
   }
 
-  const STOP = new Set(["replace", "the", "and", "with", "check", "test", "find", "your", "from", "have", "before", "after", "take", "trust"]);
+  const STOP = new Set(["replace", "the", "and", "with", "check", "test", "find", "your", "from", "have", "before", "after", "take", "trust",
+    "for", "fix", "new", "need", "needs", "they", "say", "says", "said", "told", "want", "wants", "car", "clean", "bad", "this", "that", "sensor",
+    "sensors", "valve", "job", "part", "parts", "real", "work", "done", "shop", "also", "just", "them", "there", "what", "when", "will", "into"]);
   function jobFromText(t) {
     t = t.toLowerCase(); let best = null, score = 0;
     for (const [jid, j] of Object.entries(G.jobs)) { if (jid === "shop-only") continue;
-      const words = new Set((jid + " " + j.title).toLowerCase().match(/[a-z0-9]{3,}/g).filter((w) => !STOP.has(w)));
-      const s = [...words].filter((w) => t.includes(w)).length; if (s > score) { best = jid; score = s; } }
+      const words = new Set((jid + " " + j.title).toLowerCase().match(/[a-z0-9]{4,}/g).filter((w) => !STOP.has(w)));
+      const s = [...words].filter((w) => new RegExp("\\b" + w + "s?\\b").test(t)).length; if (s > score) { best = jid; score = s; } }
     return best;
   }
   function quote() {
@@ -577,7 +579,11 @@
     [/\bcoolant|\bantifreeze|\bflush/, "coolant-check"], [/\bvalve cover/, "valve-cover-pcv"], [/\bair pump|\bsecondary air/, "air-pump"],
   ];
   const NOT_COVERED = /\b(head gasket|transmission|trans\b|cv (axle|joint)|axle|strut|shock|control arm|ball joint|tie rod|wheel bearing|ac\b|a\/c|compressor|water pump|radiator|rack|steering|alignment|tires?)\b/;
-  function askJob(q) { for (const [rx, jid] of ALIASES) if (rx.test(q) && G.jobs[jid]) return jid; return jobFromText(q); }
+  function askJob(q) {
+    for (const [rx, jid] of ALIASES) if (rx.test(q) && G.jobs[jid]) return jid;
+    if (NOT_COVERED.test(q)) return null;                      // "transmission", "struts"…: not something the engine computer reports
+    return jobFromText(q);
+  }
   function lastScan() {
     const real = store.get("scan", null), demo = store.get("demoscan", null);
     return real && real.codes ? { ...real, demo: false } : demo && demo.codes ? { ...demo, demo: true } : null;
@@ -792,7 +798,17 @@
     return r ? r() : home();
   }
   window.addEventListener("hashchange", route);
-  if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
+  if ("serviceWorker" in navigator && location.protocol === "https:") {
+    const hadOld = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.register("sw.js").then((reg) => reg.update()).catch(() => {});
+    navigator.serviceWorker.addEventListener("controllerchange", () => {            // a new version just finished downloading
+      if (!hadOld || document.getElementById("upd")) return;
+      const b = document.createElement("button"); b.id = "upd"; b.className = "go";
+      b.style.cssText = "position:fixed;left:12px;right:12px;bottom:16px;z-index:99";
+      b.textContent = "🐺 New version of Garage Wolf ready. Tap to update";
+      b.onclick = () => location.reload(); document.body.appendChild(b);
+    });
+  }
   window.GW = { page, esc, store, $, BleReader }; // shared with Rig Wolf (rig.js)
   window.GarageTest = { askAnswer, vault: VAULT, knownFor, rankCauses, lookup, parseCodes, dtc, costs, jobFromText, vinProblem, getBulletins, clues, readiness, describeFreeze }; // for the tests
   vaultOpen().then(route);
