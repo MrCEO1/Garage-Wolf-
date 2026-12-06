@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#05080d">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="icon" href="icons/icon-192.png">
+<title>Garage Wolf</title>
+<style>
+:root{--b:#e8f6ff;--g:#8fb3c9;--c:#38e1ff;--bg:#05080d;--glass:rgba(255,255,255,.05);--edge:rgba(56,225,255,.3);--btn:rgba(56,225,255,.18)}
+html[data-look=simple]{--b:#111;--g:#555;--c:#111;--bg:#fff;--glass:#fff;--edge:#111;--btn:#111}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;font-family:system-ui,-apple-system,Segoe UI,sans-serif;color:var(--b);background:var(--bg);font-size:17px}
+html[data-look=mission] body{background:radial-gradient(700px 400px at 50% -100px,rgba(56,225,255,.18),transparent 70%),var(--bg);min-height:100vh}
+main{max-width:640px;margin:0 auto;padding:12px 14px calc(28px + env(safe-area-inset-bottom))}
+@media (min-width:960px){main{max-width:1080px;padding:20px 28px}.grid{grid-template-columns:repeat(4,1fr)!important}}
+
+header{margin:4px 0 10px}h1{font-size:22px;margin:0}h2{font-size:18px;margin:18px 0 8px}.muted{color:var(--g);font-size:14px}
+a{color:var(--c)}.back{text-decoration:none;display:inline-block;padding:6px 0}
+.answer,.card,.headline,.banner,.demo{border:1.5px solid var(--edge);border-radius:14px;padding:12px;margin:8px 0;background:var(--glass)}
+.answer{white-space:pre-wrap;font-size:17px}.banner{border-color:#ffb347}.demo{border-style:dashed}
+.headline{text-align:center}.headline .big{font-size:30px;font-weight:800;color:var(--c)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
+.tile{display:flex;align-items:center;justify-content:center;text-align:center;min-height:74px;padding:10px;font-size:17px;font-weight:650;border:1.5px solid var(--edge);
+border-radius:14px;background:var(--glass);color:var(--b);text-decoration:none}
+.tile.big{grid-column:span 2;min-height:86px;font-size:20px;background:var(--btn);color:var(--b)}
+html[data-look=simple] .tile.big,html[data-look=simple] button.go{color:#fff}
+label{display:block;margin:14px 0 6px;font-weight:650}
+input,select{width:100%;padding:13px;font-size:18px;border:1.5px solid var(--edge);border-radius:12px;font-family:inherit;background:transparent;color:var(--b)}
+select option{color:#000}
+button.go{width:100%;padding:15px;font-size:19px;border:1.5px solid var(--c);border-radius:12px;background:var(--btn);color:var(--b);margin-top:18px;font-weight:650;font-family:inherit}
+button.plain{padding:8px 12px;font-size:15px;border:1.5px solid var(--edge);border-radius:10px;background:transparent;color:var(--b);font-family:inherit}
+.row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--edge)}.row:last-child{border:0}
+table{width:100%;border-collapse:collapse}td,th{padding:7px 4px;border-bottom:1px solid var(--edge);text-align:left}.n{text-align:right}
+p.big{font-size:19px}
+.lvl{display:inline-block;padding:2px 8px;border:1px solid var(--edge);border-radius:20px;font-size:13px;margin-left:4px}
+ol.steps li{margin:8px 0}.cause{border-left:3px solid var(--c);padding-left:10px;margin:10px 0}
+.lock{opacity:.55}.ok{color:#5ee39a}.warn{color:#ffb347}.stop{color:#ff6b6b}
+</style>
+</head>
+<body>
+<main id="app"><p class="muted">Loading…</p></main>
+<script src="config.js"></script>
+<script src="ed25519.js"></script>
+<script src="garage.js"></script>
+<script src="rig.js"></script>
+<button id="installapp" type="button" hidden style="position:fixed;right:16px;bottom:16px;z-index:9;padding:12px 18px;border-radius:999px;border:1px solid #38e1ff;background:#0c2a35;color:#e8f6ff;font-size:16px;cursor:pointer">⬇ Install this app</button>
+<script>
+(function(){var ev=null,b=document.getElementById('installapp');
+ window.addEventListener('beforeinstallprompt',function(e){e.preventDefault();ev=e;b.hidden=false;});
+ b.onclick=function(){if(!ev)return;ev.prompt();ev.userChoice.finally(function(){ev=null;b.hidden=true;});};
+ window.addEventListener('appinstalled',function(){b.hidden=true;});})();
+</script>
+</body>
+</html>
