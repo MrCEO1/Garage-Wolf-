@@ -133,6 +133,7 @@
         <a class="tile" href="#rigdemo">🧪 Practice rig</a>
         <a class="tile" href="#rigcode">🔎 Look up a fault</a>
         <a class="tile" href="#righelp">🔌 Plug &amp; reader</a>
+        <a class="tile" href="#ask">💬 Ask Garage Wolf</a>
         <a class="tile" href="#">🚗 Car mode</a>
       </div>`);
   }
@@ -184,7 +185,7 @@
     W().store.set("rigscan", { when: new Date().toLocaleString(), faults: r.faults, label });
     W().page("🚛 " + label, (list.length ? `<p>${list.length} active fault(s) from ${r.modules.length} computer(s).</p>` : `<p class="big">✅ No active faults.</p>`)
       + lampsHTML(r.lamps) + list.map((x, i) => faultHTML(x, i === 0)).join("")
-      + `<p class="muted">Rig Wolf is a repair guide, not a guarantee. Safety-critical faults (brakes, steering) go to a qualified shop.</p>`);
+      + `<a class="tile big" href="#ask">💬 At the shop? Ask Garage Wolf</a><p class="muted">Rig Wolf is a repair guide, not a guarantee. Safety-critical faults (brakes, steering) go to a qualified shop.</p>`);
   }
 
   async function scan(practice) {
@@ -209,7 +210,41 @@
     };
   }
 
-  root.RigWolf = Object.assign({}, core, {
+  // 💬 Ask, truck edition: "they say I need a new DPF" -> is it on the list for YOUR faults, and what comes first?
+  const RIG_ALIASES = [[/\bdpf\b.*\b(replace|new|clean)|\b(replace|new|clean).*\bdpf\b/, "dpf-clean"], [/\bregen/, "dpf-regen"],
+    [/\bnox\b/, "nox-sensor"], [/\bdoser|\bdef (injector|nozzle)/, "def-doser-replace"], [/\bscr\b|\bcatalyst/, "scr-catalyst"],
+    [/\begr cooler/, "egr-cooler"], [/\begr\b/, "egr-clean"], [/\bturbo actuator|\bvgt/, "turbo-actuator"], [/\bturbo/, "turbo"],
+    [/\binjector/, "injector-replace"], [/\bdef\b.*\b(sensor|quality)/, "def-quality-sensor"], [/\bdef\b/, "def-drain-refill"],
+    [/\bwater pump/, "water-pump"], [/\bthermostat/, "thermostat"], [/\bfan clutch/, "fan-clutch"], [/\bair dryer/, "air-dryer"],
+    [/\bcompressor|\bgovernor/, "compressor-governor"], [/\bbatter/, "battery-test"], [/\balternator/, "alternator-test"], [/\bfuel filter/, "fuel-filters"]];
+  function answer(q0) {
+    const q = String(q0 || "").toLowerCase(), e = W().esc, last = W().store.get("rigscan", null), lib = LIB();
+    if (!last) return null;
+    const list = last.faults.map((f) => explain(lib, f.spn, f.fmi, f.sa));
+    let jid = null; for (const [rx, j] of RIG_ALIASES) if (rx.test(q) && (lib.jobs || {})[j]) { jid = j; break; }
+    let h = `<p class="muted">From your truck scan (${e(last.when)}): ${list.length ? list.map((x) => "SPN " + x.spn + "/" + x.fmi).join(", ") : "no active faults"}</p>`;
+    const asks = [];
+    if (/safe|drive|derate|limp/.test(q)) { const w = list.some((x) => x.drive === "stop") ? "stop" : list.length ? "soon" : "ok"; h += `<p class="${DRIVE[w][0]}"><b>${DRIVE[w][1]}</b></p>`; }
+    if (jid) {
+      const j = lib.jobs[jid], hit = list.map((x) => ({ x, i: x.causes.findIndex((c) => c.job === jid) })).filter((y) => y.i >= 0).sort((a, b) => a.i - b.i)[0];
+      h += `<h2>"${e(j.title)}"</h2>`;
+      if (hit) {
+        h += `<p>✅ That's on the list for <b>${e(hit.x.title)}</b>: step <b>#${hit.i + 1}</b>.</p>`;
+        const before = hit.x.causes.slice(0, hit.i);
+        if (before.length) { h += `<p>🤔 These come first (cheaper or more common):</p><ul>${before.map((c) => `<li><b>${e(c.title)}</b></li>`).join("")}</ul>`;
+          asks.push(`"Did you already rule out: ${before.slice(0, 3).map((c) => c.title.toLowerCase()).join("; ")}?"`); }
+      } else if (list.length) { h += `<p>🚩 None of your active faults point to this. Ask what test showed it.</p>`; asks.push(`"Which fault code and reading is this for?"`); }
+      else h += `<p>No active faults right now, so the truck isn't asking for this. Ask what they found.</p>`;
+      if (jid === "dpf-clean" || jid === "scr-catalyst") asks.push(`"Did you try a parked regen and check the DEF quality and sensor hoses first?"`);
+    } else if (!/safe|drive|derate|limp/.test(q)) {
+      h += list.length ? list.map((x) => `<div class="card"><b>${e(x.title)}</b><br>Start with: ${e(x.causes[0].title)}</div>`).join("") : `<p class="ok">✅ No active faults.</p>`;
+      asks.push(`"Which fault code is this repair for?"`);
+    }
+    asks.push(`"Can I get parts and labor hours written separately, and keep the old part?"`);
+    return h + `<div class="card"><b>🗣️ Ask your mechanic:</b><ul>${asks.map((a) => `<li>${e(a)}</li>`).join("")}</ul></div>`;
+  }
+
+  root.RigWolf = Object.assign({}, core, { answer,
     route(a, b, c) {
       if (a === "rigf") return W().page("🚛 Truck fault", faultHTML(explain(LIB(), parseInt(b, 10), parseInt(c, 10), null), true));
       return ({ rig: home, rigscan: () => scan(false), rigdemo: () => scan(true), rigcode: codeForm, righelp: help }[a] || home)();

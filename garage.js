@@ -416,6 +416,7 @@
       ${scan ? `<p class="muted">Last scan ${esc(scan.when)}: ${scan.codes.length ? scan.codes.length + " code(s)" : "all clear"}</p>` : ""}
       <div class="grid">
         <a class="tile big" href="#scan">🔍 Scan my car</a>
+        <a class="tile" href="#ask">💬 Ask Garage Wolf</a>
         <a class="tile" href="#code">🔎 Look up a code</a>
         <a class="tile" href="#demo">🧪 Practice car</a>
         <a class="tile" href="#quote">💵 Check a quote</a>
@@ -494,7 +495,7 @@
       const ff = stored.length ? await readFreeze(rd) : {}, mis = rd.can && [...stored, ...pending].some((c) => /^P030\d$/.test(c)) ? await readMisfires(rd) : {};
       rd.close();
       const mil = !!(st && st[0] & 0x80), codes = [...stored, ...pending.filter((c) => !stored.includes(c))], ready = readiness(st);
-      store.set(demo ? "demoscan" : "scan", { when: new Date().toLocaleDateString(), codes, ff, mis });
+      store.set(demo ? "demoscan" : "scan", { when: new Date().toLocaleDateString(), codes, pending: pending.filter((c) => !stored.includes(c)), ff, mis });
       let h = `<p>Check-engine light: <b>${mil ? "ON" : "off"}</b> · ${stored.length} code(s)${pending.length ? ` + ${pending.length} pending` : ""}</p>`;
       if (!codes.length) h += `<p class="big ok">✅ No trouble codes.</p>`;
       codes.forEach((c) => { const e = lookup(c), [cj] = (PAID || demo) ? clueJob(c) : [null], k = Math.max(0, e.causes.findIndex((x) => x.job === cj)), j = G.jobs[e.causes[k].job];
@@ -505,6 +506,7 @@
       if (PAID || demo) h += clues(main, ff, mis).map(([t]) => `<div class="card">🔎 ${esc(t)}</div>`).join("");
       else if (clues(main, ff, mis).length) h += lockNote("What your car's own data points to");
       h += readyHTML(ready);
+      h += `<a class="tile big" href="#ask">💬 At the shop? Ask Garage Wolf</a>`;
       if (codes.length) h += `<button class="plain" id="clr">🧹 Clear the codes (after a repair)</button>`;
       if (demo) h += `<p><button class="plain" id="reset">Reset the practice car</button></p>`;
       page(demo ? "🧪 Practice car" : "Scan results", h);
@@ -557,6 +559,108 @@
       if (jid === "catalytic-converter") h += `<p>Before paying for a cat: did they check for exhaust leaks, the O2 sensors and misfires?</p>`;
       if (j.diy <= 2) h += `<p>💪 You can do this one. <a href="#jobname/${jid}">Show me how</a></p>`;
       $("#out").innerHTML = h + "</div>"; };
+  }
+
+  // ---------- 💬 Ask Garage Wolf (at the shop) ----------
+  // Rules-first answers built from YOUR scan: works offline, never invents a diagnosis.
+  const ALIASES = [
+    [/\b(cat|cats|catalytic|converter)\b/, "catalytic-converter"], [/\b(o2|oxygen|a\/?f|air[- ]fuel)\s*sensor/, "o2-upstream"],
+    [/\bdownstream\b|\bafter the cat\b|\bsensor 2\b/, "o2-downstream"], [/\bcoil|coil ?pack/, "ignition-coil"],
+    [/\bspark ?plug|\btune[- ]?up/, "spark-plugs"], [/\btiming (chain|belt)|\btiming\b/, "timing-check"],
+    [/\bthrottle body|\bthrottle\b/, "throttle-clean"], [/\bfuel pump/, "fuel-pump-check"], [/\binjector/, "injector"],
+    [/\bbrake/, "brake-check"], [/\bbattery\b(?!.*hybrid)/, "battery"], [/\bhybrid battery/, "hybrid-battery"], [/\balternator/, "alternator"],
+    [/\bpurge/, "evap-purge-valve"], [/\bvent (valve|solenoid)/, "evap-vent-valve"], [/\bsmoke test|\bevap\b/, "evap-smoke-test"],
+    [/\bmass air|\bmaf\b/, "maf-clean"], [/\bvacuum/, "vacuum-leak"], [/\bpcv\b/, "pcv-valve"], [/\begr valve/, "egr-valve"], [/\begr\b/, "egr-clean"],
+    [/\bcarbon|\bwalnut/, "carbon-clean"], [/\blifter/, "lifter-check"], [/\bthermostat/, "thermostat"], [/\bgas cap/, "gas-cap"],
+    [/\bexhaust leak|\bmanifold gasket/, "exhaust-leak"], [/\bcam(shaft)? sensor|\bcrank(shaft)? sensor/, "cam-crank-sensor"],
+    [/\bvvt|\bvariable valve|\bphaser|\boil control valve/, "vvt-solenoid"], [/\bwheel speed|\babs sensor/, "wheel-speed-sensor"],
+    [/\bcoolant|\bantifreeze|\bflush/, "coolant-check"], [/\bvalve cover/, "valve-cover-pcv"], [/\bair pump|\bsecondary air/, "air-pump"],
+  ];
+  const NOT_COVERED = /\b(head gasket|transmission|trans\b|cv (axle|joint)|axle|strut|shock|control arm|ball joint|tie rod|wheel bearing|ac\b|a\/c|compressor|water pump|radiator|rack|steering|alignment|tires?)\b/;
+  function askJob(q) { for (const [rx, jid] of ALIASES) if (rx.test(q) && G.jobs[jid]) return jid; return jobFromText(q); }
+  function lastScan() {
+    const real = store.get("scan", null), demo = store.get("demoscan", null);
+    return real && real.codes ? { ...real, demo: false } : demo && demo.codes ? { ...demo, demo: true } : null;
+  }
+  const isMisfire = (c) => /^P030\d$/.test(c);
+  function askAnswer(q0) {
+    const q = " " + String(q0 || "").toLowerCase() + " ", sc = lastScan(), out = [], asks = [];
+    if (window.RigWolf && /\b(truck|rig|semi|def|dpf|nox|scr|regen|derate|doser|spn)\b/.test(q)) {
+      const r = window.RigWolf.answer(q0); if (r) return { html: r, rig: true };
+    }
+    if (!sc) return { html: `<div class="card">I need a scan first, so I can answer from <b>your car's</b> data. <a href="#scan">Scan my car</a> (or try the <a href="#demo">practice car</a>).</div>` };
+    const codes = sc.codes || [], info = codes.map((c) => ({ c, e: lookup(c) })), worst = ["stop", "soon", "ok"].find((d) => info.some((x) => x.e.drive === d)) || "ok";
+    const priceM = q.match(/\$\s?(\d[\d,]*(\.\d+)?)|(\d[\d,]{2,})\s*(dollars|bucks)/), price = priceM ? parseFloat((priceM[1] || priceM[3]).replace(/,/g, "")) : 0;
+    const named = (q.toUpperCase().match(/\b[PCBU][0-9A-F]{4}\b/g) || []);
+    const jid = askJob(q);
+    const head = `<p class="muted">From your ${sc.demo ? "practice-car" : ""} scan${sc.when ? " (" + esc(sc.when) + ")" : ""}: ${codes.length ? codes.map(esc).join(", ") : "no trouble codes"}</p>`;
+    if (/\bsafe\b|\bdrive it\b|\bdrivable|\bdriveable|\btow\b|\bcan i drive/.test(q)) {
+      out.push(`<p class="${{ stop: "stop", soon: "warn", ok: "ok" }[worst]}"><b>${esc(DRIVE[worst])}</b></p>`);
+      if (codes.some(isMisfire)) out.push(`<p class="warn">⚠️ If the check-engine light starts FLASHING, stop driving: a heavy misfire can ruin the catalytic converter.</p>`);
+    }
+    if (/\btoday\b|\bright now\b|\bright away\b|\burgent|\bimmediately|\bwait\b/.test(q))
+      out.push(`<p>${worst === "stop" ? "🛑 Your scan has a <b>stop-driving</b> code, so yes, deal with it now." : worst === "soon" ? "⚠️ Nothing on your scan says <b>today</b>, but don't let it sit for weeks." : "✅ Nothing on your scan is urgent. You have time to get a second opinion."}</p>`);
+    if (jid && jid !== "shop-only") {
+      const j = G.jobs[jid], k = costs(jid), hits = info.map((x) => ({ ...x, i: x.e.causes.findIndex((cz) => cz.job === jid) })).filter((x) => x.i >= 0);
+      out.push(`<h2>"${esc(j.title)}"</h2>`);
+      if (hits.length) {
+        const h0 = hits.sort((a, b) => a.i - b.i)[0];
+        out.push(`<p>✅ That <b>is</b> a real possibility for <b>${esc(h0.c)}</b> (${esc(h0.e.title)}). It's cause <b>#${h0.i + 1}</b> on the cheapest-first list.</p>`);
+        const before = h0.e.causes.slice(0, h0.i).filter((cz) => cz.job !== "shop-only");
+        if (before.length) {
+          out.push(`<p>🤔 But these are cheaper or more common and come first:</p><ul>${before.map((cz) => { const bj = G.jobs[cz.job], bk = costs(cz.job); return `<li><b>${esc(bj.title)}</b>: shop about ${rng(bk.shop)}${bj.diy <= 2 ? " (or DIY " + rng(bk.diy) + ")" : ""}</li>`; }).join("")}</ul>`);
+          asks.push(`"Did you already rule out: ${before.map((cz) => G.jobs[cz.job].title.split(" (")[0].toLowerCase()).slice(0, 3).join("; ")}?"`);
+        }
+        if ((sc.pending || []).includes(h0.c)) out.push(`<p class="muted">Note: ${esc(h0.c)} is only pending (not confirmed yet).</p>`);
+      } else if (codes.length) {
+        out.push(`<p>🚩 Your scan <b>doesn't point to this</b>. None of your codes (${codes.map(esc).join(", ")}) list "${esc(j.title.toLowerCase())}" as a likely cause.</p>`);
+        asks.push(`"What test or reading shows I need this? Can you show me?"`);
+      } else {
+        out.push(`<p>Your scan shows <b>no engine codes</b>, so the engine computer isn't asking for this. That doesn't rule out problems it can't see (noises, leaks, wear), so ask what they found.</p>`);
+        asks.push(`"What did you see or measure that shows it's needed?"`);
+      }
+      if (jid === "catalytic-converter" && codes.some(isMisfire)) {
+        out.push(`<div class="card stop">🔥 <b>You have a misfire code.</b> A misfire makes a good converter look bad AND can damage a new one. <b>Fix the misfire first</b>, clear the codes, drive a few days and re-check before buying a converter.</div>`);
+        asks.push(`"Can we fix the misfire first and re-test the converter after?"`);
+      }
+      if (["catalytic-converter", "o2-downstream", "o2-upstream"].includes(jid)) asks.push(`"Did you check for exhaust leaks and look at the O2 sensor readings?"`);
+      out.push(`<p>💵 Typical shop price: <b>${rng(k.shop)}</b> (${j.hours} h labor at ${money(rate())}/h + parts)${j.diy < 5 ? ` · DIY ${rng(k.diy)} (${esc(DIY[j.diy])})` : ""}</p>`);
+      if (price) {
+        const hi = k.shop[1] * SHOP.fair_slack;
+        out.push(price > hi ? `<p class="stop"><b>🚩 ${money(price)} is high: about ${money(price - k.shop[1])} over the normal range.</b></p>`
+          : price < k.shop[0] * 0.7 ? `<p class="warn">🤔 ${money(price)} is unusually low. Make sure it's the full job: parts, labor and tax.</p>`
+          : `<p class="ok">✅ ${money(price)} is within the normal range.</p>`);
+      }
+      asks.push(`"Can I get parts and labor hours written separately, and keep the old part?"`);
+      out.push(`<p><a href="#jobname/${jid}">🛠️ See how this job is done</a></p>`);
+    } else if (NOT_COVERED.test(q)) {
+      out.push(`<p>That's outside what the engine computer reports (Garage Wolf reads engine and emissions codes). I can't confirm or deny it from your scan.</p>`);
+      asks.push(`"Can you show me the part or the measurement that shows it's worn?"`, `"How urgent is it: safety now, or can it wait?"`);
+    }
+    for (const c of named.filter((c) => !codes.includes(c))) {
+      const e = lookup(c);
+      out.push(`<div class="card"><b>${esc(c)}</b>: ${esc(e.title)}${driveLine(e)}Most likely first: ${esc(G.jobs[e.causes[0].job].title)}. <a href="#c/${c}">All causes</a><br><span class="muted">This code isn't on your scan.</span></div>`);
+    }
+    if (!out.length) {
+      out.push(`<p>I couldn't match that to a specific part. Here's what your scan says:</p>` + (info.length ? info.map((x) => `<div class="card"><b>${esc(x.c)}</b>: ${esc(x.e.title)}${driveLine(x.e)}Start with: ${esc(G.jobs[x.e.causes[0].job].title)} · <a href="#c/${x.c}">all causes</a></div>`).join("") : `<p class="ok">✅ No trouble codes.</p>`)
+        + `<p class="muted">Tip: name the part they mentioned ("they say I need a new O2 sensor") or ask "is it safe to drive?"</p>`);
+      asks.push(`"Which code or test result is this repair for?"`);
+    }
+    if (asks.length) out.push(`<div class="card"><b>🗣️ Ask your mechanic:</b><ul>${[...new Set(asks)].map((a) => `<li>${esc(a)}</li>`).join("")}</ul></div>`);
+    return { html: head + out.join(""), job: jid };
+  }
+  function askScreen() {
+    const sc = lastScan();
+    const canTalk = "webkitSpeechRecognition" in window || "SpeechRecognition" in window;
+    page("💬 Ask Garage Wolf", `<p class="muted">At the shop? Type (or say) what the mechanic told you. I answer from ${sc ? "your scan" : "your scan (do one first)"}.</p>
+      <form id="af"><textarea id="q" rows="3" placeholder="They say I need a new catalytic converter for $1,800" required></textarea>
+      <div class="grid"><button class="go">Ask</button>${canTalk ? `<button type="button" class="plain" id="mic">🎤 Say it</button>` : ""}</div></form>
+      <p class="muted">Try: "Is it safe to drive?" · "They want $400 for spark plugs" · "Do I need it today?" · "What is P0420?"</p><div id="ans"></div>`);
+    const go = () => { const r = askAnswer($("#q").value); $("#ans").innerHTML = r.html; };
+    $("#af").onsubmit = (ev) => { ev.preventDefault(); go(); };
+    const mic = $("#mic"); if (mic) mic.onclick = () => {
+      const R = window.SpeechRecognition || window.webkitSpeechRecognition, r = new R(); r.lang = "en-US"; mic.textContent = "🎤 Listening…";
+      r.onresult = (e) => { $("#q").value = e.results[0][0].transcript; go(); }; r.onend = () => { mic.textContent = "🎤 Say it"; }; r.start(); };
   }
 
   function fixed() {
@@ -683,13 +787,13 @@
     if (a === "job" && validCode(b)) return jobCard(b.toUpperCase(), c);
     if (a === "jobname" && G.jobs[b]) return jobCard("-", 1, b);
     if (window.RigWolf && window.RigWolf.handles(a)) return window.RigWolf.route(a, b, c);
-    const r = { code: () => codeForm(), scan: () => scan(false), demo: () => scan(true), live, quote, fixed, log: logScreen, car: carScreen, unlock, recalls: recallsScreen, ready: readyScreen, misfires: misfiresScreen, known: knownScreen, bulletins: bulletinsScreen, complaints: complaintsScreen,
+    const r = { code: () => codeForm(), scan: () => scan(false), demo: () => scan(true), live, quote, fixed, log: logScreen, ask: askScreen, car: carScreen, unlock, recalls: recallsScreen, ready: readyScreen, misfires: misfiresScreen, known: knownScreen, bulletins: bulletinsScreen, complaints: complaintsScreen,
       reader: () => page("The reader", readerHelp()) }[a];
     return r ? r() : home();
   }
   window.addEventListener("hashchange", route);
   if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
   window.GW = { page, esc, store, $, BleReader }; // shared with Rig Wolf (rig.js)
-  window.GarageTest = { vault: VAULT, knownFor, rankCauses, lookup, parseCodes, dtc, costs, jobFromText, vinProblem, getBulletins, clues, readiness, describeFreeze }; // for the tests
+  window.GarageTest = { askAnswer, vault: VAULT, knownFor, rankCauses, lookup, parseCodes, dtc, costs, jobFromText, vinProblem, getBulletins, clues, readiness, describeFreeze }; // for the tests
   vaultOpen().then(route);
 })();

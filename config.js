@@ -1,6 +1,6 @@
 // Made by Pack HQ from the garage-wolf pup rules. Do not edit by hand.
 window.GARAGE = {
- "version": "1.0.1",
+ "version": "1.0.2",
  "publicKey": "700d2b99cbd1eb4380f79df304819ead55a9d7238166ca74b6214470c295462c",
  "unlocks": [
   "garage-wolf",
