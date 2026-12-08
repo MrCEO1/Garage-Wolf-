@@ -1,7 +1,7 @@
 // Made by Pack HQ from the garage-wolf pup rules. Do not edit by hand.
 window.GARAGE = {
  "version": "1.0.4",
- "publicKey": "700d2b99cbd1eb4380f79df304819ead55a9d7238166ca74b6214470c295462c",
+ "publicKey": "e357f7ef10565f7da9270494c67d74c14c24db060fe6fd707dd9c434676c1b38",
  "unlocks": [
   "garage-wolf",
   "garage-pocket"
