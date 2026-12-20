@@ -44,9 +44,10 @@
 
   // All frames -> active faults per computer (single-frame DM1 and multi-frame BAM transport)
   function readDM1(text) {
-    const bam = {}, byModule = {};
+    const bam = {}, byModule = {}, heard = {};
     const take = (sa, bytes) => { byModule[sa] = decodeDM1(bytes, sa); };
     for (const f of frames(text)) {
+      heard[f.sa] = (heard[f.sa] || 0) + 1;
       if (f.pgn === DM1) take(f.sa, f.data);
       else if (f.pgn === TP_CM && f.data[0] === 0x20) {
         const pgn = f.data[5] | (f.data[6] << 8) | (f.data[7] << 16);
@@ -68,7 +69,7 @@
       for (const k of Object.keys(lamps)) lamps[k] = lamps[k] || m.lamps[k];
       for (const x of m.faults) if (!faults.some((y) => y.spn === x.spn && y.fmi === x.fmi && y.sa === x.sa)) faults.push(x);
     }
-    return { lamps, faults, modules: Object.keys(byModule).map(Number) };
+    return { lamps, faults, modules: Object.keys(byModule).map(Number), heard: Object.keys(heard).map(Number) };
   }
 
   // Build DM1 frames (for the practice rig and the tests): same bytes a truck sends.
@@ -260,23 +261,37 @@
     return h;
   }
 
-  function showResult(r, label) {
+  // What Rig Wolf actually heard, so "no faults" is never a mystery.
+  function heardHTML(r, lib, nFaults) {
+    const name = (sa) => (lib.modules || {})[sa] || "Computer #" + sa, heard = r.heard || [];
+    const talk = heard.length ? heard.map(name).join(", ") : "none";
+    const reported = r.modules.map(name).join(", ");
+    let h = `<div class="card">👂 <b>Heard from ${heard.length} computer(s):</b> ${W().esc(talk)}<br>`
+      + (r.modules.length ? `📋 Sent a fault report: ${W().esc(reported)}` : `📋 None of them sent a fault report while I listened.`) + `</div>`;
+    if (!nFaults) h += `<div class="banner">Dash showing a warning (like <b>Check Trans</b>) but this says clear? Some computers, often older transmissions, report on a second line (J1587) or only when asked, and Rig Wolf can't hear those yet. The warning is still real.<br><a href="#rigscan/long">🔁 Listen longer (30 seconds)</a></div>`;
+    return h;
+  }
+
+  function showResult(r, label, log) {
     const lib = LIB(), list = r.faults.map((f) => explain(lib, f.spn, f.fmi, f.sa));
     const order = { stop: 0, soon: 1, ok: 2 };
     list.sort((a, b) => order[a.drive] - order[b.drive]);
     W().store.set("rigscan", { when: new Date().toLocaleString(), faults: r.faults, label });
     if (label !== "Practice rig") logSeen(list, "scan");
     W().page("🚛 " + label, (list.length ? `<p>${list.length} active fault(s) from ${r.modules.length} computer(s).</p>` : `<p class="big">✅ No active faults.</p>`)
+      + (label === "My rig" ? heardHTML(r, lib, list.length) : "")
       + lampsHTML(r.lamps) + list.map((x, i) => faultHTML(x, i === 0)).join("")
-      + `<p class="muted">Rig Wolf is a repair guide, not a guarantee. Safety-critical faults (brakes, steering) go to a qualified shop.</p>`);    if (W().shareBar) W().shareBar(label === "Practice rig" ? "Practice rig scan" : "Truck scan");
+      + `<p class="muted">Rig Wolf is a repair guide, not a guarantee. Safety-critical faults (brakes, steering) go to a qualified shop.</p>`
+      + (log ? `<details><summary class="muted">What the reader said</summary><pre style="white-space:pre-wrap;font-size:12px">${W().esc(log.join("\n"))}</pre></details>` : ""));    if (W().shareBar) W().shareBar(label === "Practice rig" ? "Practice rig scan" : "Truck scan");
   }
 
-  async function scan(practice) {
+  async function scan(practice, ms) {
+    ms = ms || 6000;
     if (practice) {
       const text = PRACTICE.map((m) => encodeDM1(m.sa, m.faults).join("\n")).join("\n");
       return showResult(readDM1(text), "Practice rig");
     }
-    W().page("🔍 Scan my rig", `<p>Plug in the reader (9-pin adapter), key ON, then tap Connect.</p><button class="go" id="go">Connect</button><p id="st" class="muted"></p>`);
+    W().page("🔍 Scan my rig", `<p>Plug in the reader (9-pin adapter), key ON, then tap Connect.${ms > 6000 ? ` <b>Long listen: ${ms / 1000} seconds per try.</b>` : ""}</p><button class="go" id="go">Connect</button><p id="st" class="muted"></p>`);
     W().$("#go").onclick = async () => {
       const st = W().$("#st"), rd = new (W().BleReader)(), log = [], clip = (t) => String(t || "(nothing)").replace(/\s+/g, " ").trim().slice(0, 240);
       const say = async (c) => { const a = await rd.ask(c, 3000); log.push(c + " → " + clip(a)); return a || ""; };
@@ -291,8 +306,8 @@
           let bad = false; for (const c of cmds) if (/\?/.test(await say(c))) bad = true;
           if (bad) { if (name === "250k") noJ1939 = true; continue; }
           st.textContent = `Listening to the truck (${name} speed)…`;
-          text = await rd.listen("ATDM1", 6000); log.push(`ATDM1 @${name} → ` + clip(text));
-          if (!frames(text).length) { text = await rd.listen("ATMA", 6000); log.push(`ATMA @${name} → ` + clip(text)); }
+          text = await rd.listen("ATDM1", ms); log.push(`ATDM1 @${name} → ` + clip(text));
+          if (!frames(text).length) { text = await rd.listen("ATMA", ms); log.push(`ATMA @${name} → ` + clip(text)); }
           if (frames(text).length) break;
         }
         rd.close(); W().store.set("rigdebug", { when: new Date().toLocaleString(), log });
@@ -306,7 +321,9 @@
             try { await navigator.clipboard.writeText(t); alert("Copied. Paste it in a message."); } catch (e) {} };
           return;
         }
-        showResult(readDM1(text), "My rig");
+        log.push(`Heard ${frames(text).length} message(s)`);
+        W().store.set("rigdebug", { when: new Date().toLocaleString(), log });
+        showResult(readDM1(text), "My rig", log);
       } catch (err) { rd.close(); st.textContent = "❌ " + (err.message || err); }
     };
   }
@@ -318,7 +335,7 @@
         if (a === "rigf") { const x = explain(LIB(), sp, fm, null); logSeen([x], "lookup"); W().page("🚛 Truck fault", faultHTML(x, true)); if (W().shareBar) W().shareBar("Truck code SPN " + sp + " FMI " + fm); return; }
         if (a === "rigsend") return reportForm(sp, fm, false);
         if (a === "rigfix") return reportForm(sp, fm, true);
-        return ({ rig: home, rigscan: () => scan(false), rigdemo: () => scan(true), rigcode: codeForm, righelp: help, rigseen: seenPage }[a] || home)(); });
+        return ({ rig: home, rigscan: () => scan(false, b === "long" ? 30000 : 6000), rigdemo: () => scan(true), rigcode: codeForm, righelp: help, rigseen: seenPage }[a] || home)(); });
     },
     handles: (a) => ["rig", "rigscan", "rigdemo", "rigcode", "righelp", "rigf", "rigsend", "rigfix", "rigseen"].indexOf(a) !== -1,
   });
