@@ -1,0 +1,23 @@
+{
+ "_about": "Rig Wolf add-on library. New truck fault numbers go here in Garage Wolf's own words (never copied from SAE or maker manuals). Loaded on top of config.js, so codes can be added without rebuilding the app.",
+ "updated": "2026-12-20",
+ "spn": {
+  "96": { "name": "Fuel tank level sensor", "system": "Fuel" },
+  "103": { "name": "Turbo speed sensor", "system": "Engine air (turbo)" },
+  "107": { "name": "Air filter restriction (how clogged the intake filter is)", "system": "Engine air" },
+  "174": { "name": "Fuel temperature", "system": "Fuel" },
+  "177": { "name": "Transmission oil temperature", "system": "Transmission" },
+  "191": { "name": "Transmission output speed sensor", "system": "Transmission" },
+  "1172": { "name": "Air temperature going into the turbo", "system": "Engine air (turbo)" },
+  "2629": { "name": "Air temperature coming out of the turbo", "system": "Engine air (turbo)" },
+  "3363": { "name": "DEF tank heater (keeps the fluid from freezing)", "system": "Emissions (DEF / SCR)" },
+  "3480": { "name": "Fuel pressure feeding the exhaust fuel doser (for DPF regens)", "system": "Emissions (DPF)" },
+  "3556": { "name": "Exhaust fuel doser (sprays fuel into the exhaust to heat the DPF)", "system": "Emissions (DPF)" },
+  "4094": { "name": "Emissions too high because the DEF isn't doing its job", "system": "Emissions (DEF / SCR)" },
+  "4334": { "name": "DEF doser pressure", "system": "Emissions (DEF / SCR)" },
+  "5394": { "name": "DEF dosing valve", "system": "Emissions (DEF / SCR)" },
+  "5571": { "name": "High-pressure fuel rail relief valve (opens to protect the rail)", "system": "Fuel" }
+ },
+ "rules": [],
+ "jobs": {}
+}

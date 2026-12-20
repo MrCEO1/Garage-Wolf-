@@ -123,6 +123,86 @@
   const DRIVE = { ok: ["ok", "✅ OK to drive. Get it checked soon."], soon: ["warn", "⚠️ Fix within days. It may derate or get worse."],
     stop: ["stop", "🛑 Stop safely and shut down. Don't keep driving."] };
 
+  // ---------- the "yet" engine: codes Rig Wolf doesn't know get logged, sent (with your OK) and added ----------
+  // rig-extra.json sits next to this file. New codes go there (Garage Wolf's own words) and every phone picks them up.
+  let extraTried = false;
+  function loadExtra() {
+    if (extraTried) return Promise.resolve(); extraTried = true;
+    return fetch("rig-extra.json", { cache: "no-cache" }).then((r) => r.ok ? r.json() : null).then((x) => {
+      if (!x || !window.GARAGE) return; const L = window.GARAGE.rig = window.GARAGE.rig || {};
+      if (x.reportUrl) window.GARAGE.rigReportUrl = x.reportUrl;
+      ["spn", "fmi", "modules", "jobs"].forEach((k) => { if (x[k]) L[k] = Object.assign({}, L[k] || {}, x[k]); });
+      if (x.rules) L.rules = x.rules.concat(L.rules || []);
+    }).catch(() => {});
+  }
+  const SEEN = "rigseen", OUTBOX = "rigoutbox";
+  function logSeen(list, how) {
+    const m = W().store.get(SEEN, {}), now = new Date().toISOString().slice(0, 10);
+    list.forEach((x) => { const k = x.spn + "/" + x.fmi, o = m[k] || { spn: x.spn, fmi: x.fmi, n: 0, first: now };
+      Object.assign(o, { sa: x.sa, module: x.module, known: x.known, last: now, how }); o.n++; m[k] = o; });
+    W().store.set(SEEN, m);
+  }
+  function unknownSeen() { return Object.values(W().store.get(SEEN, {})).filter((o) => !o.known && !o.sent); }
+  const REPORT_URL = () => (window.GARAGE && window.GARAGE.rigReportUrl) || "";
+  function payload(o, f) {
+    const last = W().store.get("rigscan", null);
+    return { v: 1, app: "rig", spn: o.spn, fmi: o.fmi, sa: o.sa == null ? null : o.sa, module: o.module || "", known: !!o.known,
+      truck: { make: f.make || "", year: f.year || "", engine: f.engine || "" }, dash: f.dash || "", fix: f.fix || "",
+      others: last && last.label !== "Practice rig" ? last.faults.map((x) => x.spn + "/" + x.fmi) : [], when: new Date().toISOString(),
+      lib: (window.GARAGE && window.GARAGE.version) || "" };
+  }
+  function asText(p) {
+    return "🐺 Rig Wolf code report\nSPN " + p.spn + " · FMI " + p.fmi + (p.module ? " · " + p.module : "") + (p.known ? " (known)" : " (NOT in library yet)")
+      + "\nTruck: " + [p.truck.year, p.truck.make, p.truck.engine].filter(Boolean).join(" ") + (p.dash ? "\nDash says: " + p.dash : "")
+      + (p.fix ? "\nWhat fixed it: " + p.fix : "") + (p.others.length ? "\nOther active faults: " + p.others.join(", ") : "")
+      + "\n\n" + JSON.stringify(p);
+  }
+  async function deliver(p) {   // send to Wolf HQ if set up; otherwise hand it to the phone's share sheet (Telegram, email, text)
+    const url = REPORT_URL();
+    if (url) {
+      try { const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(p) }); if (r.ok) return "sent"; } catch (e) {}
+      const ob = W().store.get(OUTBOX, []); ob.push(p); W().store.set(OUTBOX, ob.slice(-50)); return "queued";
+    }
+    if (navigator.share) { try { await navigator.share({ title: "Rig Wolf code SPN " + p.spn + "/" + p.fmi, text: asText(p) }); return "shared"; } catch (e) { return "cancelled"; } }
+    location.href = "mailto:?subject=" + encodeURIComponent("Rig Wolf code SPN " + p.spn + "/" + p.fmi) + "&body=" + encodeURIComponent(asText(p)); return "shared";
+  }
+  async function flushOutbox() { const url = REPORT_URL(), ob = W().store.get(OUTBOX, []); if (!url || !ob.length || !navigator.onLine) return;
+    const left = []; for (const p of ob) { try { const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(p) }); if (!r.ok) left.push(p); } catch (e) { left.push(p); } }
+    W().store.set(OUTBOX, left); }
+  const MAKES = ["Freightliner", "Peterbilt", "Kenworth", "International", "Volvo", "Mack", "Western Star", "Other"];
+  const ENGINES = ["Cummins X15 / ISX", "Cummins X12 / L9 / B6.7", "Detroit DD13 / DD15 / DD16", "PACCAR MX-11 / MX-13", "Volvo D11 / D13", "Mack MP7 / MP8", "Navistar A26 / N13", "Other / not sure"];
+  function reportForm(spn, fmi, fixOnly) {
+    const e = W().esc, lib = LIB(), x = explain(lib, spn, fmi, null), t = W().store.get("rigtruck", {}), sel = (id, arr, v) => `<select id="${id}"><option value="">Pick one</option>${arr.map((o) => `<option${o === v ? " selected" : ""}>${e(o)}</option>`).join("")}</select>`;
+    W().page(fixOnly ? "✅ What fixed it?" : "📮 Teach Rig Wolf this code", `
+      <div class="card"><p class="muted">SPN ${spn} · FMI ${fmi}</p><p class="big">${e(x.title)}</p></div>
+      <p>${fixOnly ? "Tell Rig Wolf what actually fixed it. Real fixes from real trucks are what make the advice better for every driver." : "Rig Wolf doesn't know this one yet. Send it in and it gets researched and added, then every Rig Wolf user gets it."}</p>
+      <form id="rp"><label>Truck make</label>${sel("mk", MAKES, t.make)}
+      <label>Year</label><input id="yr" inputmode="numeric" maxlength="4" placeholder="2019" value="${e(t.year || "")}">
+      <label>Engine</label>${sel("en", ENGINES, t.engine)}
+      ${fixOnly ? "" : `<label>What the dash says (optional)</label><input id="ds" maxlength="140" placeholder="e.g. 'Check DEF', derate to 55 mph">`}
+      <label>${fixOnly ? "What fixed it" : "What fixed it, if you already know (optional)"}</label><textarea id="fx" rows="3" maxlength="400" style="width:100%;box-sizing:border-box;font:inherit;padding:10px;border-radius:10px" placeholder="e.g. replaced the NOx sensor wiring pigtail, chafed near the frame"></textarea>
+      <p class="muted">Sends the fault number, truck make, year and engine, and your notes. Never your VIN, location or name.</p>
+      <button class="go">${REPORT_URL() ? "📮 Send to Garage Wolf" : "📮 Send it (opens your share menu)"}</button></form><p id="rpst" class="muted"></p>`);
+    W().$("#rp").onsubmit = async (ev) => { ev.preventDefault();
+      const f = { make: W().$("#mk").value, year: W().$("#yr").value.replace(/\D/g, "").slice(0, 4), engine: W().$("#en").value, dash: W().$("#ds") ? W().$("#ds").value.trim() : "", fix: W().$("#fx").value.trim() };
+      if (fixOnly && !f.fix) { W().$("#rpst").textContent = "Write what fixed it first."; return; }
+      W().store.set("rigtruck", { make: f.make, year: f.year, engine: f.engine });
+      const seen = W().store.get(SEEN, {})[spn + "/" + fmi] || { spn, fmi, sa: null, module: "", known: x.known };
+      const res = await deliver(payload(seen, f));
+      if (res === "cancelled") { W().$("#rpst").textContent = "Not sent."; return; }
+      const m = W().store.get(SEEN, {}); if (m[spn + "/" + fmi]) { m[spn + "/" + fmi].sent = true; W().store.set(SEEN, m); }
+      W().$("#rpst").innerHTML = res === "queued" ? "📦 No signal: saved, it sends next time you're online." : "✅ Thanks. Rig Wolf just got smarter.";
+    };
+  }
+  function seenPage() {
+    const e = W().esc, all = Object.values(W().store.get(SEEN, {})).sort((a, b) => (a.known - b.known) || (b.n - a.n));
+    W().page("📮 Codes Rig Wolf is learning", `<p class="muted">Every truck fault you've scanned or looked up. The ones not in the library yet can be sent in to get added.</p>`
+      + (all.length ? all.map((o) => `<div class="card"><p class="muted">SPN ${o.spn} · FMI ${o.fmi}${o.module ? " · " + e(o.module) : ""} · seen ${o.n}x · last ${e(o.last)}</p>
+        <p><b>${o.known ? "✅ In the library" : o.sent ? "📮 Sent, being added" : "❓ Not in the library yet"}</b></p>
+        <p><a href="#rigf/${o.spn}/${o.fmi}">See it</a> · ${o.known || o.sent ? "" : `<a href="#rigsend/${o.spn}/${o.fmi}">📮 Teach Rig Wolf</a> · `}<a href="#rigfix/${o.spn}/${o.fmi}">✅ What fixed it</a></p></div>`).join("")
+      : `<p>No truck faults yet. Scan a rig or look up a fault.</p>`));
+  }
+
   function home() {
     const last = W().store.get("rigscan", null), e = W().esc;
     W().page("🚛 Rig Wolf", `
@@ -133,7 +213,7 @@
         <a class="tile" href="#rigdemo">🧪 Practice rig</a>
         <a class="tile" href="#rigcode">🔎 Look up a fault</a>
         <a class="tile" href="#righelp">🔌 Plug &amp; reader</a>
-        <a class="tile" href="#ask">💬 Ask Garage Wolf</a>
+        <a class="tile" href="#rigseen">📮 Codes I've seen${unknownSeen().length ? " (" + unknownSeen().length + " to teach)" : ""}</a>
         <a class="tile" href="#">🚗 Car mode</a>
       </div>`);
   }
@@ -166,7 +246,9 @@
       <details${open ? " open" : ""}><summary>What to check, cheapest first</summary><ol>
       ${x.causes.map((c) => `<li><b>${e(c.title)}</b>${c.diy ? ` <span class="muted">(${c.diy >= 5 ? "shop job" : "DIY level " + c.diy + "/5"})</span>` : ""}<br>${e(c.why)}
         ${c.steps ? `<ul>${c.steps.map((s) => `<li>${e(s)}</li>`).join("")}</ul>` : ""}</li>`).join("")}
-      </ol></details>${x.known ? "" : `<p class="muted">This fault number isn't in Rig Wolf's library yet. The advice is based on the kind of fault.</p>`}</div>`;
+      </ol></details>${x.known ? "" : `<p class="muted">This fault number isn't in Rig Wolf's library <b>yet</b>. The advice above is based on the kind of fault.</p>
+      <a class="tile big" href="#rigsend/${x.spn}/${x.fmi}">📮 Teach Rig Wolf this code</a>`}
+      <p class="muted"><a href="#rigfix/${x.spn}/${x.fmi}">✅ Fixed it? Tell Rig Wolf what worked</a></p></div>`;
   }
 
   function lampsHTML(l) {
@@ -183,9 +265,10 @@
     const order = { stop: 0, soon: 1, ok: 2 };
     list.sort((a, b) => order[a.drive] - order[b.drive]);
     W().store.set("rigscan", { when: new Date().toLocaleString(), faults: r.faults, label });
+    if (label !== "Practice rig") logSeen(list, "scan");
     W().page("🚛 " + label, (list.length ? `<p>${list.length} active fault(s) from ${r.modules.length} computer(s).</p>` : `<p class="big">✅ No active faults.</p>`)
       + lampsHTML(r.lamps) + list.map((x, i) => faultHTML(x, i === 0)).join("")
-      + `<a class="tile big" href="#ask">💬 At the shop? Ask Garage Wolf</a><p class="muted">Rig Wolf is a repair guide, not a guarantee. Safety-critical faults (brakes, steering) go to a qualified shop.</p>`);
+      + `<p class="muted">Rig Wolf is a repair guide, not a guarantee. Safety-critical faults (brakes, steering) go to a qualified shop.</p>`);
   }
 
   async function scan(practice) {
@@ -210,45 +293,15 @@
     };
   }
 
-  // 💬 Ask, truck edition: "they say I need a new DPF" -> is it on the list for YOUR faults, and what comes first?
-  const RIG_ALIASES = [[/\bdpf\b.*\b(replace|new|clean)|\b(replace|new|clean).*\bdpf\b/, "dpf-clean"], [/\bregen/, "dpf-regen"],
-    [/\bnox\b/, "nox-sensor"], [/\bdoser|\bdef (injector|nozzle)/, "def-doser-replace"], [/\bscr\b|\bcatalyst/, "scr-catalyst"],
-    [/\begr cooler/, "egr-cooler"], [/\begr\b/, "egr-clean"], [/\bturbo actuator|\bvgt/, "turbo-actuator"], [/\bturbo/, "turbo"],
-    [/\binjector/, "injector-replace"], [/\bdef\b.*\b(sensor|quality)/, "def-quality-sensor"], [/\bdef\b/, "def-drain-refill"],
-    [/\bwater pump/, "water-pump"], [/\bthermostat/, "thermostat"], [/\bfan clutch/, "fan-clutch"], [/\bair dryer/, "air-dryer"],
-    [/\bcompressor|\bgovernor/, "compressor-governor"], [/\bbatter/, "battery-test"], [/\balternator/, "alternator-test"], [/\bfuel filter/, "fuel-filters"]];
-  function answer(q0) {
-    const q = String(q0 || "").toLowerCase(), e = W().esc, last = W().store.get("rigscan", null), lib = LIB();
-    if (!last) return null;
-    const list = last.faults.map((f) => explain(lib, f.spn, f.fmi, f.sa));
-    let jid = null; for (const [rx, j] of RIG_ALIASES) if (rx.test(q) && (lib.jobs || {})[j]) { jid = j; break; }
-    let h = `<p class="muted">From your truck scan (${e(last.when)}): ${list.length ? list.map((x) => "SPN " + x.spn + "/" + x.fmi).join(", ") : "no active faults"}</p>`;
-    const asks = [];
-    if (/safe|drive|derate|limp/.test(q)) { const w = list.some((x) => x.drive === "stop") ? "stop" : list.length ? "soon" : "ok"; h += `<p class="${DRIVE[w][0]}"><b>${DRIVE[w][1]}</b></p>`; }
-    if (jid) {
-      const j = lib.jobs[jid], hit = list.map((x) => ({ x, i: x.causes.findIndex((c) => c.job === jid) })).filter((y) => y.i >= 0).sort((a, b) => a.i - b.i)[0];
-      h += `<h2>"${e(j.title)}"</h2>`;
-      if (hit) {
-        h += `<p>✅ That's on the list for <b>${e(hit.x.title)}</b>: step <b>#${hit.i + 1}</b>.</p>`;
-        const before = hit.x.causes.slice(0, hit.i);
-        if (before.length) { h += `<p>🤔 These come first (cheaper or more common):</p><ul>${before.map((c) => `<li><b>${e(c.title)}</b></li>`).join("")}</ul>`;
-          asks.push(`"Did you already rule out: ${before.slice(0, 3).map((c) => c.title.toLowerCase()).join("; ")}?"`); }
-      } else if (list.length) { h += `<p>🚩 None of your active faults point to this. Ask what test showed it.</p>`; asks.push(`"Which fault code and reading is this for?"`); }
-      else h += `<p>No active faults right now, so the truck isn't asking for this. Ask what they found.</p>`;
-      if (jid === "dpf-clean" || jid === "scr-catalyst") asks.push(`"Did you try a parked regen and check the DEF quality and sensor hoses first?"`);
-    } else if (!/safe|drive|derate|limp/.test(q)) {
-      h += list.length ? list.map((x) => `<div class="card"><b>${e(x.title)}</b><br>Start with: ${e(x.causes[0].title)}</div>`).join("") : `<p class="ok">✅ No active faults.</p>`;
-      asks.push(`"Which fault code is this repair for?"`);
-    }
-    asks.push(`"Can I get parts and labor hours written separately, and keep the old part?"`);
-    return h + `<div class="card"><b>🗣️ Ask your mechanic:</b><ul>${asks.map((a) => `<li>${e(a)}</li>`).join("")}</ul></div>`;
-  }
-
-  root.RigWolf = Object.assign({}, core, { answer,
+  root.RigWolf = Object.assign({}, core, {
     route(a, b, c) {
-      if (a === "rigf") return W().page("🚛 Truck fault", faultHTML(explain(LIB(), parseInt(b, 10), parseInt(c, 10), null), true));
-      return ({ rig: home, rigscan: () => scan(false), rigdemo: () => scan(true), rigcode: codeForm, righelp: help }[a] || home)();
+      return loadExtra().then(() => { flushOutbox();
+        const sp = parseInt(b, 10), fm = parseInt(c, 10);
+        if (a === "rigf") { const x = explain(LIB(), sp, fm, null); logSeen([x], "lookup"); return W().page("🚛 Truck fault", faultHTML(x, true)); }
+        if (a === "rigsend") return reportForm(sp, fm, false);
+        if (a === "rigfix") return reportForm(sp, fm, true);
+        return ({ rig: home, rigscan: () => scan(false), rigdemo: () => scan(true), rigcode: codeForm, righelp: help, rigseen: seenPage }[a] || home)(); });
     },
-    handles: (a) => ["rig", "rigscan", "rigdemo", "rigcode", "righelp", "rigf"].indexOf(a) !== -1,
+    handles: (a) => ["rig", "rigscan", "rigdemo", "rigcode", "righelp", "rigf", "rigsend", "rigfix", "rigseen"].indexOf(a) !== -1,
   });
 })(typeof window !== "undefined" ? window : globalThis);
