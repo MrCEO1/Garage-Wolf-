@@ -39,6 +39,11 @@ p.big{font-size:19px}
 .lvl{display:inline-block;padding:2px 8px;border:1px solid var(--edge);border-radius:20px;font-size:13px;margin-left:4px}
 ol.steps li{margin:8px 0}.cause{border-left:3px solid var(--c);padding-left:10px;margin:10px 0}
 .lock{opacity:.55}.ok{color:#5ee39a}.warn{color:#ffb347}.stop{color:#ff6b6b}
+.printonly{display:none}.sharebar{display:flex;gap:10px;margin:16px 0}.sharebar button{flex:1;padding:12px}
+@media print{html{filter:grayscale(1)}html,body,html[data-look] body{background:#fff!important;color:#000!important;font-size:12pt}
+*{color:#000!important;background:transparent!important;border-color:#000!important;box-shadow:none!important}
+.printonly{display:block;margin:0 0 10px}header .back,.sharebar,button,form,#installapp,.tile{display:none!important}
+main{max-width:none;padding:0}a{text-decoration:none}.card,.banner{break-inside:avoid}}
 </style>
 </head>
 <body>

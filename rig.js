@@ -268,7 +268,7 @@
     if (label !== "Practice rig") logSeen(list, "scan");
     W().page("🚛 " + label, (list.length ? `<p>${list.length} active fault(s) from ${r.modules.length} computer(s).</p>` : `<p class="big">✅ No active faults.</p>`)
       + lampsHTML(r.lamps) + list.map((x, i) => faultHTML(x, i === 0)).join("")
-      + `<p class="muted">Rig Wolf is a repair guide, not a guarantee. Safety-critical faults (brakes, steering) go to a qualified shop.</p>`);
+      + `<p class="muted">Rig Wolf is a repair guide, not a guarantee. Safety-critical faults (brakes, steering) go to a qualified shop.</p>`);    if (W().shareBar) W().shareBar(label === "Practice rig" ? "Practice rig scan" : "Truck scan");
   }
 
   async function scan(practice) {
@@ -278,16 +278,34 @@
     }
     W().page("🔍 Scan my rig", `<p>Plug in the reader (9-pin adapter), key ON, then tap Connect.</p><button class="go" id="go">Connect</button><p id="st" class="muted"></p>`);
     W().$("#go").onclick = async () => {
-      const st = W().$("#st"), rd = new (W().BleReader)();
+      const st = W().$("#st"), rd = new (W().BleReader)(), log = [], clip = (t) => String(t || "(nothing)").replace(/\s+/g, " ").trim().slice(0, 240);
+      const say = async (c) => { const a = await rd.ask(c, 3000); log.push(c + " → " + clip(a)); return a || ""; };
       try {
         st.textContent = "Connecting…"; await rd.open();
         st.textContent = "Setting up truck mode…";
-        for (const c of ["ATZ", "ATE0", "ATL0", "ATS1", "ATH1", "ATJHF0", "ATSPA"]) await rd.ask(c, 3000);
-        st.textContent = "Listening to the truck for 6 seconds…";
-        let text = await rd.listen("ATDM1", 6000);
-        if (/\?/.test(text) || !frames(text).length) text = await rd.listen("ATMA", 6000);    // reader without ATDM1: listen to everything
-        rd.close();
-        if (!frames(text).length) { st.textContent = "Heard nothing from the truck. Check: key ON, adapter cable seated, and that this reader supports J1939 (protocol A)."; return; }
+        await say("ATZ"); await say("ATI"); for (const c of ["ATE0", "ATL0", "ATS1", "ATH1", "ATJHF0"]) await say(c);
+        // Trucks talk at 250k (most) or 500k (many 2016+ green-port trucks). Try both.
+        const speeds = [["250k", ["ATSPA"]], ["500k", ["ATPB4201", "ATSPB"]]];
+        let text = "", noJ1939 = false;
+        for (const [name, cmds] of speeds) {
+          let bad = false; for (const c of cmds) if (/\?/.test(await say(c))) bad = true;
+          if (bad) { if (name === "250k") noJ1939 = true; continue; }
+          st.textContent = `Listening to the truck (${name} speed)…`;
+          text = await rd.listen("ATDM1", 6000); log.push(`ATDM1 @${name} → ` + clip(text));
+          if (!frames(text).length) { text = await rd.listen("ATMA", 6000); log.push(`ATMA @${name} → ` + clip(text)); }
+          if (frames(text).length) break;
+        }
+        rd.close(); W().store.set("rigdebug", { when: new Date().toLocaleString(), log });
+        if (!frames(text).length) {
+          st.innerHTML = (noJ1939 ? "❌ This reader doesn't speak truck (J1939). It works on cars, but a truck needs a J1939 reader."
+            : "Heard nothing from the truck at either speed. Check: key ON, adapter pushed in all the way. If both are fine, this reader can't hear trucks.")
+            + `<details style="margin-top:10px"><summary>What the reader said</summary><pre style="white-space:pre-wrap;font-size:12px">${W().esc(log.join("\n"))}</pre></details>`
+            + `<p><button class="plain" id="dbg">📤 Send this to Rig Wolf</button></p>`;
+          W().$("#dbg").onclick = async () => { const t = "Rig Wolf reader log\n" + new Date().toLocaleString() + "\n\n" + log.join("\n");
+            try { if (navigator.share) return await navigator.share({ title: "Rig Wolf reader log", text: t }); } catch (e) { return; }
+            try { await navigator.clipboard.writeText(t); alert("Copied. Paste it in a message."); } catch (e) {} };
+          return;
+        }
         showResult(readDM1(text), "My rig");
       } catch (err) { rd.close(); st.textContent = "❌ " + (err.message || err); }
     };
@@ -297,7 +315,7 @@
     route(a, b, c) {
       return loadExtra().then(() => { flushOutbox();
         const sp = parseInt(b, 10), fm = parseInt(c, 10);
-        if (a === "rigf") { const x = explain(LIB(), sp, fm, null); logSeen([x], "lookup"); return W().page("🚛 Truck fault", faultHTML(x, true)); }
+        if (a === "rigf") { const x = explain(LIB(), sp, fm, null); logSeen([x], "lookup"); W().page("🚛 Truck fault", faultHTML(x, true)); if (W().shareBar) W().shareBar("Truck code SPN " + sp + " FMI " + fm); return; }
         if (a === "rigsend") return reportForm(sp, fm, false);
         if (a === "rigfix") return reportForm(sp, fm, true);
         return ({ rig: home, rigscan: () => scan(false), rigdemo: () => scan(true), rigcode: codeForm, righelp: help, rigseen: seenPage }[a] || home)(); });
